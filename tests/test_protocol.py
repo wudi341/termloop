@@ -11,7 +11,6 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from support import expect_closed, initialize, output_until, read_settings, server
 
-
 # The presence of this file would mean that a request started a child.
 MARKER = "from pathlib import Path; Path('started').touch()"
 HELLO = b'{"columns":80,"rows":24}'
@@ -83,15 +82,21 @@ class BoundaryTests(unittest.TestCase):
     def test_strict_websocket_origin_protocol_and_path(self):
         with server(MARKER) as app:
             for options in (
-                {"origin": None}, {"origin": "null"}, {"origin": "http://127.0.0.1:0"},
-                {"origin": f"https://{app.host}"}, {"origin": f"http://localhost:{app.port}"},
+                {"origin": None},
+                {"origin": "null"},
+                {"origin": "http://127.0.0.1:0"},
+                {"origin": f"https://{app.host}"},
+                {"origin": f"http://localhost:{app.port}"},
                 {"additional_headers": {"Origin": app.origin}},
                 {"additional_headers": {"Host": app.host}},
                 {"additional_headers": {"Sec-Fetch-Site": "same-site"}},
                 {"additional_headers": {"Sec-WebSocket-Protocol": "tty"}},
-                {"subprotocols": None}, {"subprotocols": ["wrong"]},
-                {"subprotocols": ["tty", "tty"]}, {"subprotocols": ["other", "tty", "other"]},
-                {"path": "/ws?arg=extra"}, {"path": "/ws/subpath"},
+                {"subprotocols": None},
+                {"subprotocols": ["wrong"]},
+                {"subprotocols": ["tty", "tty"]},
+                {"subprotocols": ["other", "tty", "other"]},
+                {"path": "/ws?arg=extra"},
+                {"path": "/ws/subpath"},
             ):
                 with self.subTest(options=options):
                     with self.assertRaises(InvalidStatus) as rejected:
@@ -103,10 +108,17 @@ class BoundaryTests(unittest.TestCase):
     def test_init_required_once_and_strictly_validated(self):
         with server(MARKER) as app:
             for message in (
-                b"", b"2", b"1" + HELLO, b"{", HELLO.decode(),
-                b'{"columns":0,"rows":24}', b'{"columns":513,"rows":24}',
-                b'{"columns":80,"rows":257}', b'{"columns":80,"rows":-1}',
-                b'{"columns":"80","rows":24}', b'{"columns":80,"columns":81,"rows":24}',
+                b"",
+                b"2",
+                b"1" + HELLO,
+                b"{",
+                HELLO.decode(),
+                b'{"columns":0,"rows":24}',
+                b'{"columns":513,"rows":24}',
+                b'{"columns":80,"rows":257}',
+                b'{"columns":80,"rows":-1}',
+                b'{"columns":"80","rows":24}',
+                b'{"columns":80,"columns":81,"rows":24}',
                 b'{"columns":80,"rows":24,"args":["extra"]}',
                 b'{"columns":80,"rows":24,"outputWindow":31}',
                 b'{"columns":80,"rows":24,"outputWindow":"32"}',

@@ -114,8 +114,9 @@ def cycle(app):
 
 def observe(pid):
     proc = Path(f"/proc/{pid}")
-    rss = next(line for line in (proc / "smaps_rollup").read_text().splitlines()
-               if line.startswith("Rss:"))
+    rss = next(
+        line for line in (proc / "smaps_rollup").read_text().splitlines() if line.startswith("Rss:")
+    )
     return {"fds": len(list((proc / "fd").iterdir())), "rss_kib": int(rss.split()[1])}
 
 
@@ -128,8 +129,7 @@ def exercise(seconds):
         idle = observe(pid)
         with ThreadPoolExecutor(max_workers=2) as pool:
             events = [threading.Event(), threading.Event()]
-            readers = [pool.submit(steady, app, stop, event, i)
-                       for i, event in enumerate(events)]
+            readers = [pool.submit(steady, app, stop, event, i) for i, event in enumerate(events)]
             try:
                 if not all(event.wait(10) for event in events):
                     raise AssertionError("steady sessions not ready")
@@ -145,11 +145,11 @@ def exercise(seconds):
                     completed += 1
                     now = time.monotonic()
                     if now >= sample_at:
-                        sample = {"seconds": round(now-start, 3), **observe(pid)}
+                        sample = {"seconds": round(now - start, 3), **observe(pid)}
                         samples.append(sample)
                         print("sample", sample, "cycles", completed, file=sys.stderr, flush=True)
                         sample_at = now + 30
-                    stop.wait(min(2, max(0, deadline-now)))
+                    stop.wait(min(2, max(0, deadline - now)))
                 elapsed = time.monotonic() - start
             finally:
                 stop.set()
@@ -159,11 +159,17 @@ def exercise(seconds):
         if app.process.poll() is not None:
             raise AssertionError("service exited")
         # Report snapshots instead of assuming a fixed allocator footprint.
-        return {"binary_sha256": hashlib.sha256(BINARY.read_bytes()).hexdigest(),
-                "seconds": round(elapsed, 3), "periodic_readers": results,
-                "normal_closes": completed, "abrupt_disconnects": completed,
-                "rejected_fifth_sessions": completed, "initial": idle, "final": final,
-                "samples": samples}
+        return {
+            "binary_sha256": hashlib.sha256(BINARY.read_bytes()).hexdigest(),
+            "seconds": round(elapsed, 3),
+            "periodic_readers": results,
+            "normal_closes": completed,
+            "abrupt_disconnects": completed,
+            "rejected_fifth_sessions": completed,
+            "initial": idle,
+            "final": final,
+            "samples": samples,
+        }
 
 
 if __name__ == "__main__":

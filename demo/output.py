@@ -1,4 +1,5 @@
 """Finite, output-only PTY demo. No shell, network, file or stdin access."""
+
 import os
 import time
 

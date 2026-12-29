@@ -49,7 +49,9 @@ jobs:
         if: matrix.runner == 'ubuntu-24.04'
         run: |
           node --check web/app.js
-          .venv/bin/python -m pip install playwright==1.62.0
+          .venv/bin/python -m pip install playwright==1.62.0 ruff==0.14.10
+          .venv/bin/ruff check bench scripts tests demo web
+          .venv/bin/ruff format --check bench scripts tests demo web
           .venv/bin/python -m playwright install chromium --only-shell
           .venv/bin/python web/check_flow.py
           .venv/bin/python demo/check_browser.py

@@ -36,7 +36,9 @@ cargo test --locked -- --ignored --exact session::tests::isolated_input
 Playwright 使用隔离的无头浏览器。系统有 `chromium` 时，脚本会优先使用它。Firefox 使用 Playwright 管理的版本。Node 仅用于可选的语法检查。
 
 ```sh
-.venv/bin/python -m pip install playwright==1.62.0
+.venv/bin/python -m pip install playwright==1.62.0 ruff==0.14.10
+.venv/bin/ruff check bench scripts tests demo web
+.venv/bin/ruff format --check bench scripts tests demo web
 .venv/bin/python -m playwright install chromium firefox
 node --check web/app.js
 .venv/bin/python web/check_flow.py

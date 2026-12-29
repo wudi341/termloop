@@ -28,8 +28,12 @@ def digest(file):
 
 def binary_archive(out, arch, commit, epoch):
     target = f"{arch}-unknown-linux-musl"
-    subprocess.run(["./scripts/build-linux.sh", target], check=True, cwd=ROOT,
-                   env=dict(os.environ, CARGO_TARGET_DIR=str(ROOT / "target")))
+    subprocess.run(
+        ["./scripts/build-linux.sh", target],
+        check=True,
+        cwd=ROOT,
+        env=dict(os.environ, CARGO_TARGET_DIR=str(ROOT / "target")),
+    )
     binary = ROOT / "target" / target / "release" / "termloop"
     data = binary.read_bytes()
     if data[:6] != b"\x7fELF\x02\x01" or int.from_bytes(data[18:20], "little") != TARGETS[arch]:
@@ -40,15 +44,23 @@ def binary_archive(out, arch, commit, epoch):
     if any(raw in data for raw in (str(ROOT).encode(), b"/home/", b"/workspace/", b"/tmp/")):
         raise RuntimeError("local build path embedded in executable")
 
-    docs = Path(output("rustc", "+1.101.0", "--print", "sysroot").decode().strip()) / "share/doc/rust"
+    docs = (
+        Path(output("rustc", "+1.101.0", "--print", "sysroot").decode().strip()) / "share/doc/rust"
+    )
     files = {
         "termloop": data,
         "README.md": (ROOT / "docs/BINARY.md").read_bytes(),
         "SOURCE.txt": f"Termloop {VERSION}\nGit {commit}\nTarget {target}\nRust 1.101.0\n".encode(),
         "licenses/rust/COPYRIGHT-library.html": (docs / "COPYRIGHT-library.html").read_bytes(),
     }
-    for name in ["LICENSE", "THIRD_PARTY.txt", "CHANGELOG.md", "Cargo.lock",
-                 "licenses/musl-COPYRIGHT", "demo/output.py"]:
+    for name in [
+        "LICENSE",
+        "THIRD_PARTY.txt",
+        "CHANGELOG.md",
+        "Cargo.lock",
+        "licenses/musl-COPYRIGHT",
+        "demo/output.py",
+    ]:
         files[name] = (ROOT / name).read_bytes()
     for path in (ROOT / "web").glob("LICENSE.*"):
         files[f"licenses/{path.name}"] = path.read_bytes()
@@ -57,8 +69,10 @@ def binary_archive(out, arch, commit, epoch):
 
     base = f"{PREFIX}-{target}"
     with (out / f"{base}.tar.gz").open("xb") as file:
-        with (gzip.GzipFile(filename="", mode="wb", fileobj=file, mtime=0) as gz,
-              tarfile.open(fileobj=gz, mode="w") as archive):
+        with (
+            gzip.GzipFile(filename="", mode="wb", fileobj=file, mtime=0) as gz,
+            tarfile.open(fileobj=gz, mode="w") as archive,
+        ):
             for name, content in sorted(files.items()):
                 entry = tarfile.TarInfo(f"{base}/{name}")
                 entry.size = len(content)
@@ -80,14 +94,18 @@ def main():
     epoch = int(output("git", "show", "-s", "--format=%ct", commit))
     with tempfile.TemporaryDirectory() as folder:
         stage = Path(folder)
-        source = output("git", "-c", "tar.umask=0022", "archive", "--format=tar",
-                        f"--prefix={PREFIX}/", commit)
+        source = output(
+            "git", "-c", "tar.umask=0022", "archive", "--format=tar", f"--prefix={PREFIX}/", commit
+        )
         with (stage / f"{PREFIX}-source.tar.gz").open("xb") as f:
             with gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=0) as gz:
                 gz.write(source)
         for arch in TARGETS:
             binary_archive(stage, arch, commit, epoch)
-        if output("git", "status", "--porcelain") or output("git", "rev-parse", "HEAD").decode().strip() != commit:
+        if (
+            output("git", "status", "--porcelain")
+            or output("git", "rev-parse", "HEAD").decode().strip() != commit
+        ):
             raise SystemExit("working tree or HEAD changed during packaging")
         sums = [f"{digest(f)}  {f.name}\n" for f in sorted(stage.glob("*.tar.gz"))]
         (stage / "SHA256SUMS").write_text("".join(sums))

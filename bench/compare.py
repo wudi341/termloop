@@ -140,8 +140,7 @@ async def stream(port, pid, cpu):
         "active_ms": round(elapsed / 1e6, 3),
         "active_cpu_pct": percent(active_cpu, elapsed),
         "active_rss_kib": active_rss,
-        **{f"latency_p{p}_us": delays[math.ceil(ROWS * p / 100) - 1]
-           for p in (50, 95, 99)},
+        **{f"latency_p{p}_us": delays[math.ceil(ROWS * p / 100) - 1] for p in (50, 95, 99)},
         "verified_rows": len(delays),
     }
 
@@ -150,7 +149,9 @@ async def throughput(port, expected):
     digest = hashlib.sha256()
     stamp = bytearray()
     count = frames = 0
+    last_byte = 0
     async for received, payload in messages(port):
+        last_byte = received
         if len(stamp) < STAMP_BYTES:
             n = min(STAMP_BYTES - len(stamp), len(payload))
             stamp.extend(payload[:n])
@@ -162,11 +163,13 @@ async def throughput(port, expected):
         digest.update(payload)
     if count != TOTAL_BYTES or digest.hexdigest() != expected:
         raise RuntimeError(f"corrupt or incomplete bulk stream ({count} bytes)")
-    elapsed = received - int(stamp)
+    if len(stamp) != STAMP_BYTES or not stamp.isdigit():
+        raise RuntimeError("malformed bulk timestamp")
+    elapsed = last_byte - int(stamp)
     if elapsed <= 0:
         raise RuntimeError("clock error")
     return {
-        "bulk_mib_s": round(count * 1e9 / elapsed / (1024 ** 2), 4),
+        "bulk_mib_s": round(count * 1e9 / elapsed / (1024**2), 4),
         "bulk_ms": round(elapsed / 1e6, 3),
         "bulk_frames": frames,
         "verified_bytes": count,
@@ -186,9 +189,12 @@ async def trial(name, binary, expected=None):
         args.append("bulk")
     start = time.monotonic_ns()
     proc = subprocess.Popen(
-        args, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, start_new_session=True,
+        args,
+        env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
     )
     try:
         ready = startup(port, proc)
@@ -237,29 +243,41 @@ async def main():
     expected = digest.hexdigest()
     runs = []
     for n in range(args.rounds):
-        for name in (reversed(bins) if n % 2 else bins):
-            print(f"round {n+1}/{args.rounds} {name}", file=sys.stderr)
+        for name in reversed(bins) if n % 2 else bins:
+            print(f"round {n + 1}/{args.rounds} {name}", file=sys.stderr)
             paced = await trial(name, bins[name])
             bulk = await trial(name, bins[name], expected)
             runs.append({"round": n + 1, "name": name, **paced, **bulk})
     metrics = runs[0].keys() - {"name", "round"}
     medians = {
-        name: {k: round(statistics.median(r[k] for r in runs if r["name"] == name), 5)
-               for k in sorted(metrics)}
+        name: {
+            k: round(statistics.median(r[k] for r in runs if r["name"] == name), 5)
+            for k in sorted(metrics)
+        }
         for name in bins
     }
-    print(json.dumps({
-        "linux": platform.release(),
-        "arch": platform.machine(),
-        "cpus_allowed": len(os.sched_getaffinity(0)),
-        "python": platform.python_version(),
-        "websockets": websockets.__version__,
-        "sha256": hashes,
-        "workload": {"period_ns": PERIOD_NS, "rows": ROWS, "row_bytes": ROW_BYTES,
-                     "bulk_bytes": TOTAL_BYTES, "bulk_sha256": expected},
-        "runs": runs,
-        "medians": medians,
-    }, indent=2))
+    print(
+        json.dumps(
+            {
+                "linux": platform.release(),
+                "arch": platform.machine(),
+                "cpus_allowed": len(os.sched_getaffinity(0)),
+                "python": platform.python_version(),
+                "websockets": websockets.__version__,
+                "sha256": hashes,
+                "workload": {
+                    "period_ns": PERIOD_NS,
+                    "rows": ROWS,
+                    "row_bytes": ROW_BYTES,
+                    "bulk_bytes": TOTAL_BYTES,
+                    "bulk_sha256": expected,
+                },
+                "runs": runs,
+                "medians": medians,
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -10,7 +10,6 @@ from websockets.exceptions import ConnectionClosedOK
 
 from support import eventually, expect_closed, initialize, output_until, server
 
-
 # The file gate prevents any payload racing ahead of a pause or test setup.
 WRITER = """
 import os, signal, sys, time
@@ -117,7 +116,7 @@ blocks = 8192
                                 ws.recv(timeout=0.3)
                         ws.send(b"3")
             self.assertEqual(closed.exception.rcvd.code, 1000)
-            self.assertEqual(payload, b'W' * 1048576)
+            self.assertEqual(payload, b"W" * 1048576)
 
     def test_pause_barrier_with_a_full_client_queue(self):
         from soak import pause_and_drain

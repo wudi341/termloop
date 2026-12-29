@@ -14,7 +14,15 @@ HOST = "127.0.0.1:7681"
 
 def serve_asset(route):
     path = urlsplit(route.request.url).path
-    if path not in {"/", "/app.js", "/style.css", "/xterm.js", "/xterm.css", "/fit.js", "/favicon.svg"}:
+    if path not in {
+        "/",
+        "/app.js",
+        "/style.css",
+        "/xterm.js",
+        "/xterm.css",
+        "/fit.js",
+        "/favicon.svg",
+    }:
         route.fulfill(status=404)
         return
     route.fulfill(path=WEB / (path[1:] or "index.html"))
@@ -77,10 +85,12 @@ def check(page, *, windowed):
         window.held = [];
         Terminal.prototype.write = (data, done) => held.push(done);
     }""")
-    for index, (block, high, low) in enumerate([
-        (b"0" + b"x" * 8192, 32, 8),  # Byte thresholds
-        (b"0x", 128, 32),              # Callback thresholds
-    ]):
+    for index, (block, high, low) in enumerate(
+        [
+            (b"0" + b"x" * 8192, 32, 8),  # Byte thresholds
+            (b"0x", 128, 32),  # Callback thresholds
+        ]
+    ):
         for _ in range(high):
             socket.send(block)
         wait_for_messages(3 + index * 2)

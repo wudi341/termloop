@@ -16,7 +16,7 @@ STAMP_BYTES = 20
 
 def write_all(data):
     while data:
-        data = data[os.write(1, data):]
+        data = data[os.write(1, data) :]
 
 
 def bulk_blocks():

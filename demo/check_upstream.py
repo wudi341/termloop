@@ -57,7 +57,8 @@ def check(page, url, start_rust):
         page.set_viewport_size({"width": width, "height": height})
         # Match the size reported by os.get_terminal_size(), rendered by the
         # original xterm, against xterm's own rows and columns.
-        size = page.wait_for_function("""previous => {
+        size = page.wait_for_function(
+            """previous => {
             const term = window.term;
             if (!term) return false;
             const size = term.cols + " cols × " + term.rows + " rows";
@@ -66,7 +67,10 @@ def check(page, url, start_rust):
             const lines = Array.from({length: buffer.length},
                 (_, i) => buffer.getLine(i).translateToString(true)).join("\\n");
             return lines.includes("Termloop") && lines.includes("PTY  " + size) && size;
-        }""", arg=previous, timeout=6000).json_value()
+        }""",
+            arg=previous,
+            timeout=6000,
+        ).json_value()
         print(f"PASS ttyd 1.7.7 UI {width}×{height} → PTY {size}")
         previous = size
     assert sockets == [ws] and not errors and not blocked, (sockets, errors, blocked)
@@ -80,6 +84,7 @@ def main():
     parser.add_argument("header", type=Path, help="ttyd 1.7.7 src/html.h")
     html = load_html(parser.parse_args().header)
     binary = Path(os.getenv("TERMLOOP_BIN", HERE.parent / "target/debug/termloop")).resolve()
+
     # Serve just the upstream document on a real loopback origin. Before the
     # first /token request, hand the now-free port to the unmodified binary.
     # There is no proxy and no change to production CSP or browser settings.
@@ -91,16 +96,22 @@ def main():
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(html)))
-            self.send_header("Content-Security-Policy", (
-                "default-src 'none'; script-src 'unsafe-inline'; "
-                "style-src 'unsafe-inline'; img-src data:; "
-                f"connect-src {url}token ws://127.0.0.1:{port}/ws"
-            ))
+            self.send_header(
+                "Content-Security-Policy",
+                (
+                    "default-src 'none'; script-src 'unsafe-inline'; "
+                    "style-src 'unsafe-inline'; img-src data:; "
+                    f"connect-src {url}token ws://127.0.0.1:{port}/ws"
+                ),
+            )
             self.end_headers()
             self.wfile.write(html)
 
-    with (tempfile.TemporaryDirectory() as cwd, sync_playwright() as playwright,
-          ThreadingHTTPServer(("127.0.0.1", 0), Page) as fixture):
+    with (
+        tempfile.TemporaryDirectory() as cwd,
+        sync_playwright() as playwright,
+        ThreadingHTTPServer(("127.0.0.1", 0), Page) as fixture,
+    ):
         port = fixture.server_port
         url = f"http://127.0.0.1:{port}/"
         browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
@@ -115,15 +126,27 @@ def main():
             fixture.shutdown()
             fixture.server_close()
             server = subprocess.Popen(
-                [binary, "--port", str(port), "--", "/usr/bin/python3", "-I", "-S", HERE / "output.py"],
-                env={}, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True
+                [
+                    binary,
+                    "--port",
+                    str(port),
+                    "--",
+                    "/usr/bin/python3",
+                    "-I",
+                    "-S",
+                    HERE / "output.py",
+                ],
+                env={},
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                text=True,
             )
             assert select.select([server.stdout], [], [], 5)[0]
             assert server.stdout.readline().strip() == url
 
         try:
-            page = browser.new_page(viewport={"width": 920, "height": 480},
-                                    service_workers="block")
+            page = browser.new_page(viewport={"width": 920, "height": 480}, service_workers="block")
             page.set_default_timeout(8000)
             check(page, url, start_rust)
         finally:

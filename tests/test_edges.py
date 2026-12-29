@@ -15,8 +15,7 @@ from test_protocol import HELLO, MARKER, request_http
 class EdgeTests(unittest.TestCase):
     def test_http_header_limits_and_slow_request_deadline(self):
         with server(MARKER) as app:
-            for headers in ({"X-Padding": "a" * 18000},
-                            {f"X-Check-{i}": "1" for i in range(50)}):
+            for headers in ({"X-Padding": "a" * 18000}, {f"X-Check-{i}": "1" for i in range(50)}):
                 with self.subTest(count=len(headers)):
                     self.assertIn(request_http(app, "/", **headers)[0], (400, 431))
             with socket.create_connection(("127.0.0.1", app.port), timeout=8) as slow:
@@ -60,7 +59,7 @@ class EdgeTests(unittest.TestCase):
                         peer.socket.shutdown(socket.SHUT_RDWR)
                 eventually(lambda: len(list((proc / "fd").iterdir())) <= idle, timeout=5)
                 for marker in app.root.iterdir():
-                    eventually(lambda: not Path("/proc", marker.name).exists())
+                    eventually(lambda pid=marker.name: not Path("/proc", pid).exists())
             with app.connect() as ws:
                 initialize(ws)
                 pid = int(output_until(ws))

@@ -15,7 +15,6 @@ from pathlib import Path
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
-
 PROJECT = Path(__file__).resolve().parents[1]
 BINARY = Path(os.environ.get("TERMLOOP_BIN", PROJECT / "target/debug/termloop")).resolve()
 
@@ -41,8 +40,12 @@ class Server:
 
     def connect(self, path="/ws", **kwargs):
         settings = dict(
-            subprotocols=["tty"], origin=self.origin, compression=None,
-            open_timeout=3, close_timeout=1, ping_interval=None,
+            subprotocols=["tty"],
+            origin=self.origin,
+            compression=None,
+            open_timeout=3,
+            close_timeout=1,
+            ping_interval=None,
         )
         settings.update(kwargs)
         return connect(f"ws://{self.host}{path}", proxy=None, **settings)
@@ -59,8 +62,13 @@ def server(code, *, pass_fds=(), args=()):
         else:
             argv.extend([sys.executable, "-I", "-u", "-c", textwrap.dedent(code), *args])
         with subprocess.Popen(
-            argv, cwd=folder, env={"TERMLOOP_PARENT_ONLY": "sentinel"},
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, pass_fds=pass_fds,
+            argv,
+            cwd=folder,
+            env={"TERMLOOP_PARENT_ONLY": "sentinel"},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            text=True,
+            pass_fds=pass_fds,
         ) as process:
             try:
                 yield Server(process, Path(folder))
@@ -85,7 +93,11 @@ def read_settings(ws, settings=None):
     prefs = ws.recv(timeout=3)
     if ws.subprotocol != "tty" or not isinstance(title, bytes) or not title.startswith(b"1"):
         raise AssertionError(f"missing tty subprotocol or title: {title!r}")
-    if not isinstance(prefs, bytes) or not prefs.startswith(b"2") or json.loads(prefs[1:]) != (settings or {}):
+    if (
+        not isinstance(prefs, bytes)
+        or not prefs.startswith(b"2")
+        or json.loads(prefs[1:]) != (settings or {})
+    ):
         raise AssertionError(f"invalid preferences {prefs!r}")
 
 

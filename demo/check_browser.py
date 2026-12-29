@@ -1,4 +1,5 @@
 """Run the actual embedded page, Chromium, WebSocket and PTY together."""
+
 import argparse
 import os
 import re
@@ -60,10 +61,17 @@ def check_resize(page, server, url, screenshot):
 
 @contextmanager
 def local_page(browser, binary, *args):
-    with tempfile.TemporaryDirectory() as cwd, subprocess.Popen(
-        [binary, "--port", "0", "--", "/usr/bin/python3", "-I", "-S", *args],
-        env={}, cwd=cwd, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True
-    ) as server:
+    with (
+        tempfile.TemporaryDirectory() as cwd,
+        subprocess.Popen(
+            [binary, "--port", "0", "--", "/usr/bin/python3", "-I", "-S", *args],
+            env={},
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            text=True,
+        ) as server,
+    ):
         try:
             assert select.select([server.stdout], [], [], 5)[0]
             url = server.stdout.readline().strip()
@@ -93,8 +101,11 @@ print("END-OF-STREAM")
         sent = []
         page.on("websocket", lambda ws: ws.on("framesent", lambda frame: sent.append(frame)))
         page.goto(url)
-        page.wait_for_function("""() => ["closed", "error"].includes(
-            document.querySelector("#status").dataset.state)""", timeout=90000)
+        page.wait_for_function(
+            """() => ["closed", "error"].includes(
+            document.querySelector("#status").dataset.state)""",
+            timeout=90000,
+        )
         expect(page.locator("#status")).to_have_text("会话结束")
         expect(page.locator(".xterm-rows")).to_contain_text("END-OF-STREAM", timeout=15000)
         assert sent[0].startswith(b"{") and not any(x.startswith(b"0") for x in sent)

@@ -11,7 +11,6 @@ from websockets.exceptions import InvalidStatus
 
 from support import eventually, expect_closed, initialize, output_until, server
 
-
 # Both processes inherit the PTY and ignore polite shutdown. A time limit
 # bounds their lifetime even when testing a broken implementation.
 TREE = """
@@ -68,7 +67,11 @@ class ResourceTests(unittest.TestCase):
 
     def test_server_shutdown_reaps_groups(self):
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            with self.subTest(sig=sig), server("exit_leader = False\n" + TREE) as app, ExitStack() as stack:
+            with (
+                self.subTest(sig=sig),
+                server("exit_leader = False\n" + TREE) as app,
+                ExitStack() as stack,
+            ):
                 pids = []
                 for index in range(4):
                     ws = stack.enter_context(app.connect())
