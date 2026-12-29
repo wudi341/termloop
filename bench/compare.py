@@ -18,7 +18,7 @@ from pathlib import Path
 
 import websockets
 
-from emit import FILLER, PERIOD_NS, ROW_BYTES, ROWS
+from emit import FILLER, PERIOD_NS, ROW_BYTES, ROWS, STAMP_BYTES, TOTAL_BYTES, bulk_blocks
 
 HOST = "127.0.0.1"
 TTYD_SHA256 = "8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55"
@@ -85,11 +85,7 @@ def percent(cpu_ns, elapsed_ns):
     return round(cpu_ns * 100 / elapsed_ns, 4)
 
 
-async def stream(port, pid, cpu):
-    delays = []
-    buf = bytearray()
-    start = time.monotonic_ns()
-    before = cpu()
+async def messages(port):
     async with websockets.connect(
         f"ws://{HOST}:{port}/ws",
         origin=f"http://{HOST}:{port}",
@@ -109,22 +105,33 @@ async def stream(port, pid, cpu):
 
         async for frame in ws:
             received = time.monotonic_ns()
-            if not isinstance(frame, bytes) or not frame.startswith(b"0"):
+            if not isinstance(frame, bytes) or frame[:1] != b"0" or len(frame) < 2:
                 raise RuntimeError("unexpected output frame")
-            buf.extend(frame[1:])
-            while b"\n" in buf:
-                line, _, buf = buf.partition(b"\n")
-                index, ns, data = line.removesuffix(b"\r").split(b" ", 2)
-                if int(index) != len(delays) or data != FILLER:
-                    raise RuntimeError("missing, reordered, or corrupt row")
-                delays.append((received - int(ns)) / 1e3)
-                if len(delays) == ROWS // 2:
-                    active_rss = rss(pid)
-                if len(delays) == ROWS:
-                    elapsed = received - start
-                    active_cpu = cpu() - before
-            if len(buf) > ROW_BYTES + 1:
-                raise RuntimeError("oversized row")
+            yield received, memoryview(frame)[1:]
+        if ws.close_code != 1000:
+            raise RuntimeError(f"unexpected close {ws.close_code}")
+
+
+async def stream(port, pid, cpu):
+    delays = []
+    buf = bytearray()
+    start = time.monotonic_ns()
+    before = cpu()
+    async for received, payload in messages(port):
+        buf.extend(payload)
+        while b"\n" in buf:
+            line, _, buf = buf.partition(b"\n")
+            index, ns, data = line.removesuffix(b"\r").split(b" ", 2)
+            if int(index) != len(delays) or data != FILLER:
+                raise RuntimeError("missing, reordered, or corrupt row")
+            delays.append((received - int(ns)) / 1e3)
+            if len(delays) == ROWS // 2:
+                active_rss = rss(pid)
+            if len(delays) == ROWS:
+                elapsed = received - start
+                active_cpu = cpu() - before
+        if len(buf) > ROW_BYTES + 1:
+            raise RuntimeError("oversized row")
 
     if len(delays) != ROWS or buf or min(delays) < 0:
         raise RuntimeError(f"incomplete stream ({len(delays)} rows) or clock error")
@@ -139,7 +146,34 @@ async def stream(port, pid, cpu):
     }
 
 
-async def trial(name, binary):
+async def throughput(port, expected):
+    digest = hashlib.sha256()
+    stamp = bytearray()
+    count = frames = 0
+    async for received, payload in messages(port):
+        if len(stamp) < STAMP_BYTES:
+            n = min(STAMP_BYTES - len(stamp), len(payload))
+            stamp.extend(payload[:n])
+            payload = payload[n:]
+        frames += 1
+        count += len(payload)
+        if count > TOTAL_BYTES:
+            raise RuntimeError("oversized bulk stream")
+        digest.update(payload)
+    if count != TOTAL_BYTES or digest.hexdigest() != expected:
+        raise RuntimeError(f"corrupt or incomplete bulk stream ({count} bytes)")
+    elapsed = received - int(stamp)
+    if elapsed <= 0:
+        raise RuntimeError("clock error")
+    return {
+        "bulk_mib_s": round(count * 1e9 / elapsed / (1024 ** 2), 4),
+        "bulk_ms": round(elapsed / 1e6, 3),
+        "bulk_frames": frames,
+        "verified_bytes": count,
+    }
+
+
+async def trial(name, binary, expected=None):
     with socket.socket() as sock:
         sock.bind((HOST, 0))
         port = sock.getsockname()[1]
@@ -148,6 +182,8 @@ async def trial(name, binary):
     else:
         args = [binary, "--port", str(port), "--"]
     args += ["/usr/bin/python3", "-I", "-S", EMITTER]
+    if expected is not None:
+        args.append("bulk")
     start = time.monotonic_ns()
     proc = subprocess.Popen(
         args, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
@@ -157,6 +193,8 @@ async def trial(name, binary):
     try:
         ready = startup(port, proc)
         check_listener(proc.pid, port)
+        if expected is not None:
+            return await asyncio.wait_for(throughput(port, expected), timeout=60)
         cpu = process_clock(proc.pid)
         idle_start = time.monotonic_ns()
         before = cpu()
@@ -193,11 +231,17 @@ async def main():
     hashes = {k: hashlib.sha256(p.read_bytes()).hexdigest() for k, p in bins.items()}
     if hashes["ttyd"] != TTYD_SHA256:
         raise RuntimeError("expected the official ttyd 1.7.7 Linux x86_64 binary")
+    digest = hashlib.sha256()
+    for block in bulk_blocks():
+        digest.update(block)
+    expected = digest.hexdigest()
     runs = []
     for n in range(args.rounds):
         for name in (reversed(bins) if n % 2 else bins):
             print(f"round {n+1}/{args.rounds} {name}", file=sys.stderr)
-            runs.append({"round": n + 1, "name": name, **await trial(name, bins[name])})
+            paced = await trial(name, bins[name])
+            bulk = await trial(name, bins[name], expected)
+            runs.append({"round": n + 1, "name": name, **paced, **bulk})
     metrics = runs[0].keys() - {"name", "round"}
     medians = {
         name: {k: round(statistics.median(r[k] for r in runs if r["name"] == name), 5)
@@ -211,7 +255,8 @@ async def main():
         "python": platform.python_version(),
         "websockets": websockets.__version__,
         "sha256": hashes,
-        "workload": {"period_ns": PERIOD_NS, "rows": ROWS, "row_bytes": ROW_BYTES},
+        "workload": {"period_ns": PERIOD_NS, "rows": ROWS, "row_bytes": ROW_BYTES,
+                     "bulk_bytes": TOTAL_BYTES, "bulk_sha256": expected},
         "runs": runs,
         "medians": medians,
     }, indent=2))
