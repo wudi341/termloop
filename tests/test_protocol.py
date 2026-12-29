@@ -82,6 +82,7 @@ class BoundaryTests(unittest.TestCase):
                 {"additional_headers": {"Sec-Fetch-Site": "same-site"}},
                 {"additional_headers": {"Sec-WebSocket-Protocol": "tty"}},
                 {"subprotocols": None}, {"subprotocols": ["wrong"]},
+                {"subprotocols": ["tty", "tty"]}, {"subprotocols": ["other", "tty", "other"]},
                 {"path": "/ws?arg=extra"}, {"path": "/ws/subpath"},
             ):
                 with self.subTest(options=options):
@@ -145,7 +146,7 @@ class ProtocolTests(unittest.TestCase):
             os.write(1, b"\x00\xff\x1b[32m\xe6\xb5\x8b\x1b[0m")
             os.write(2, b" stderr\n")
         """
-        with server(code) as app, app.connect() as ws:
+        with server(code) as app, app.connect(subprotocols=["unused", "tty"]) as ws:
             ws.send([HELLO[:3], HELLO[3:]])
             read_settings(ws)
             self.assertEqual(

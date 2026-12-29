@@ -1,6 +1,8 @@
 """Bounded stream behavior, including a client that stops consuming entirely."""
 
+import signal
 import socket
+import time
 import unittest
 from pathlib import Path
 
@@ -64,3 +66,17 @@ class FlowTests(unittest.TestCase):
             self.assertEqual(expect_closed(paused, 1008, timeout=35), b"")
             self.assertFalse(Path(f"/proc/{pid}").exists())
             self.assertTrue(other.ping().wait(2))
+
+    def test_heartbeat_after_delayed_first_ping(self):
+        # Suspend only our fixture. Two missed timer ticks must result in a
+        # single Ping followed by a full reply window, not immediate expiry.
+        with server("import time; print('ready'); time.sleep(60)") as app, app.connect() as ws:
+            initialize(ws)
+            output_until(ws)
+            app.process.send_signal(signal.SIGSTOP)
+            try:
+                time.sleep(31)
+            finally:
+                app.process.send_signal(signal.SIGCONT)
+            time.sleep(0.5)
+            self.assertTrue(ws.ping().wait(3))

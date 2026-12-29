@@ -4,7 +4,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures_util::SinkExt;
 use tokio::{
     sync::OwnedSemaphorePermit,
-    time::{Instant, interval_at, sleep_until, timeout},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 
 use crate::{
@@ -19,16 +19,24 @@ const PING_INTERVAL: Duration = Duration::from_secs(15);
 
 #[derive(Debug)]
 enum Fault {
+    Closed,
     Transport,
     Policy,
     Process,
 }
 
-pub async fn run(mut ws: WebSocket, cfg: Arc<Config>, slot: OwnedSemaphorePermit) {
-    let (code, reason) = match serve(&mut ws, cfg, slot).await {
+// The session permit covers startup, child reaping and the close handshake.
+pub async fn run(mut ws: WebSocket, cfg: Arc<Config>, _slot: OwnedSemaphorePermit) {
+    let (code, reason) = match serve(&mut ws, cfg).await {
         Ok(()) => (1000, "process exited"),
         Err(Fault::Policy) => (1008, "invalid control or timeout"),
         Err(Fault::Process) => (1011, "process failed"),
+        Err(Fault::Closed) => {
+            // Tungstenite has queued the peer's Close response. Flush outside
+            // select! so PTY readiness cannot cancel the closing handshake.
+            let _ = timeout(IO_TIMEOUT, ws.flush()).await;
+            return;
+        }
         Err(Fault::Transport) => return,
     };
     let _ = send(
@@ -48,13 +56,9 @@ async fn send(ws: &mut WebSocket, msg: Message) -> Result<(), Fault> {
         .map_err(|_| Fault::Transport)
 }
 
-// Skip WS-level controls. Tungstenite queues automatic pong/close replies.
 async fn receive(ws: &mut WebSocket) -> Result<Message, Fault> {
     match ws.recv().await {
-        Some(Ok(Message::Close(_))) => {
-            let _ = timeout(IO_TIMEOUT, ws.flush()).await;
-            Err(Fault::Transport)
-        }
+        Some(Ok(Message::Close(_))) => Err(Fault::Closed),
         Some(Ok(Message::Text(_))) => Err(Fault::Policy),
         Some(Ok(msg)) => Ok(msg),
         _ => Err(Fault::Transport),
@@ -69,23 +73,17 @@ async fn init(ws: &mut WebSocket) -> Result<Size, Fault> {
     }
 }
 
-async fn serve(
-    ws: &mut WebSocket,
-    cfg: Arc<Config>,
-    slot: OwnedSemaphorePermit,
-) -> Result<(), Fault> {
+async fn serve(ws: &mut WebSocket, cfg: Arc<Config>) -> Result<(), Fault> {
     let size = timeout(IO_TIMEOUT, init(ws))
         .await
         .map_err(|_| Fault::Policy)??;
-    let (pty, slot) = tokio::task::spawn_blocking(move || {
-        let pty = Pty::spawn(&cfg.argv, size.columns, size.rows).map_err(|err| {
+    let pty = tokio::task::spawn_blocking(move || Pty::spawn(&cfg.argv, size.columns, size.rows))
+        .await
+        .map_err(|_| Fault::Process)?
+        .map_err(|err| {
             eprintln!("PTY startup failed: {err}");
             Fault::Process
         })?;
-        Ok((pty, slot))
-    })
-    .await
-    .map_err(|_| Fault::Process)??;
 
     let result = relay(
         ws,
@@ -95,14 +93,10 @@ async fn serve(
     )
     .await;
     // A child in a slow system call must not block unrelated sessions.
-    // Keep the permit until this group has been waited for.
-    let status = tokio::task::spawn_blocking(move || {
-        let _slot = slot;
-        pty.finish()
-    })
-    .await
-    .map_err(|_| Fault::Process)?
-    .map_err(|_| Fault::Process)?;
+    let status = tokio::task::spawn_blocking(move || pty.finish())
+        .await
+        .map_err(|_| Fault::Process)?
+        .map_err(|_| Fault::Process)?;
     result?;
     if status.success() {
         Ok(())
@@ -120,12 +114,15 @@ async fn relay(ws: &mut WebSocket, pty: &Pty, #[cfg(test)] probe: bool) -> Resul
     let mut exited = std::pin::pin!(pty.exited());
     let mut drain_deadline = None;
     let mut paused_until = None;
-    let mut pings = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
+    let mut ping = std::pin::pin!(sleep(PING_INTERVAL));
+    let mut sequence = 0u64;
     let mut awaiting_pong = false;
     loop {
         tokio::select! {
             msg = receive(ws) => match msg? {
-                Message::Pong(_) => awaiting_pong = false,
+                Message::Pong(data) if data.as_ref() == sequence.to_be_bytes() => {
+                    awaiting_pong = false;
+                }
                 Message::Binary(data) => match protocol::control(&data).ok_or(Fault::Policy)? {
                     Control::Pause => { paused_until.get_or_insert_with(|| Instant::now()+MAX_PAUSE); },
                     Control::Resume => paused_until = None,
@@ -141,10 +138,14 @@ async fn relay(ws: &mut WebSocket, pty: &Pty, #[cfg(test)] probe: bool) -> Resul
                 },
                 _ => {}
             },
-            _ = pings.tick() => {
+            _ = &mut ping => {
                 if awaiting_pong { return Err(Fault::Policy); }
-                send(ws, Message::Ping(Default::default())).await?;
+                sequence = sequence.wrapping_add(1);
+                send(ws, Message::Ping(sequence.to_be_bytes().to_vec().into())).await?;
                 awaiting_pong = true;
+                // A stalled scheduler must not replay missed ticks and time
+                // out a Ping before its peer had a chance to answer.
+                ping.as_mut().reset(Instant::now() + PING_INTERVAL);
             },
             _ = deadline(paused_until) => return Err(Fault::Policy),
             _ = deadline(drain_deadline) => return Err(Fault::Process),

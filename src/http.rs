@@ -1,4 +1,4 @@
-use std::{ffi::OsString, io, net::SocketAddr, sync::Arc, time::Duration};
+use std::{collections::HashSet, ffi::OsString, io, net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -110,6 +110,21 @@ fn single(headers: &HeaderMap, name: HeaderName) -> Option<&str> {
     values.next().is_none().then_some(value)
 }
 
+// RFC 6455 §4.1 requires nonempty, unique HTTP tokens. Negotiation
+// remains case-sensitive, including when tty is not the first offer.
+fn offers_tty(value: &str) -> bool {
+    if value == "tty" {
+        return true;
+    }
+    let mut offers = HashSet::new();
+    for token in value.split(',').map(str::trim) {
+        if HeaderName::from_bytes(token.as_bytes()).is_err() || !offers.insert(token) {
+            return false;
+        }
+    }
+    offers.contains("tty")
+}
+
 async fn handle(State(cfg): State<Arc<Config>>, req: Request) -> Response {
     let mut resp = match dispatch(cfg.clone(), req).await {
         Ok(resp) => resp,
@@ -170,8 +185,7 @@ async fn dispatch(cfg: Arc<Config>, req: Request) -> Result<Response, StatusCode
             if single(h, ORIGIN) != Some(&cfg.origin) {
                 return Err(StatusCode::FORBIDDEN);
             }
-            if !single(h, SEC_WEBSOCKET_PROTOCOL)
-                .is_some_and(|s| s.split(',').any(|p| p.trim() == "tty"))
+            if !single(h, SEC_WEBSOCKET_PROTOCOL).is_some_and(offers_tty)
                 || !single(h, CONNECTION).is_some_and(|s| {
                     s.split(',')
                         .any(|v| v.trim().eq_ignore_ascii_case("upgrade"))
@@ -204,4 +218,27 @@ async fn dispatch(cfg: Arc<Config>, req: Request) -> Result<Response, StatusCode
         _ => return Err(StatusCode::NOT_FOUND),
     };
     Ok(([(CONTENT_TYPE, mime)], body).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subprotocol_tokens_are_unique_and_case_sensitive() {
+        for valid in ["tty", "other, tty", "tty,TTY", "a.b,\ttty"] {
+            assert!(offers_tty(valid));
+        }
+        for invalid in [
+            "TTY",
+            "tty,",
+            "tty, tty",
+            "a,tty,a",
+            ",tty",
+            "n one,tty",
+            "x:y,tty",
+        ] {
+            assert!(!offers_tty(invalid));
+        }
+    }
 }
