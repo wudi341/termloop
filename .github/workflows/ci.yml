@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux / ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    env:
+      RUSTUP_TOOLCHAIN: 1.101.0
+      TERMLOOP_BIN: ${{ github.workspace }}/target/${{ matrix.target }}/release/termloop
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain
+        run: rustup toolchain install 1.101.0 --profile minimal --component rustfmt,clippy --target "${{ matrix.target }}" --no-self-update
+      - name: Verify sources and build the static binary
+        run: |
+          (cd web && sha256sum -c SHA256SUMS)
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          ./scripts/build-linux.sh "${{ matrix.target }}"
+          python3 scripts/notices.py
+          git diff --exit-code -- THIRD_PARTY.txt
+      - name: Check local-only HTTP, WebSocket, PTY and cleanup
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r tests/requirements.txt
+          .venv/bin/python -m unittest discover -s tests -v
+      - name: Check the real client and renderer flow control
+        if: matrix.runner == 'ubuntu-24.04'
+        run: |
+          node --check web/app.js
+          .venv/bin/python -m pip install playwright==1.62.0
+          .venv/bin/python -m playwright install chromium --only-shell
+          .venv/bin/python web/check_flow.py
+          .venv/bin/python demo/check_browser.py
+
+  minimum:
+    name: Rust 1.90 / Linux glibc
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.90.0 --profile minimal --no-self-update
+      - run: cargo +1.90.0 test --locked
