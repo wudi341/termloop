@@ -117,6 +117,7 @@ async fn relay(ws: &mut WebSocket, pty: &Pty, #[cfg(test)] probe: bool) -> Resul
     }
     let mut chunk = [0u8; 8193];
     chunk[0] = b'0';
+    let mut exited = std::pin::pin!(pty.exited());
     let mut drain_deadline = None;
     let mut paused_until = None;
     let mut pings = interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
@@ -147,7 +148,7 @@ async fn relay(ws: &mut WebSocket, pty: &Pty, #[cfg(test)] probe: bool) -> Resul
             },
             _ = deadline(paused_until) => return Err(Fault::Policy),
             _ = deadline(drain_deadline) => return Err(Fault::Process),
-            state = pty.exited(), if drain_deadline.is_none() => {
+            state = &mut exited, if drain_deadline.is_none() => {
                 state.map_err(|_| Fault::Process)?;
                 // Bound the tail even if a child moved into another group
                 // and kept the slave open. Allow a full renderer pause.
@@ -158,7 +159,7 @@ async fn relay(ws: &mut WebSocket, pty: &Pty, #[cfg(test)] probe: bool) -> Resul
                 if len == 0 {
                     if drain_deadline.is_none() {
                         // Linux may report slave EIO just before the leader exits.
-                        timeout(Duration::from_secs(1),pty.exited()).await
+                        timeout(Duration::from_secs(1), &mut exited).await
                             .map_err(|_| Fault::Process)?.map_err(|_| Fault::Process)?;
                     }
                     return Ok(());

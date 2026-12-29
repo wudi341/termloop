@@ -1,7 +1,8 @@
 """Linux lifecycle checks with fixed, short-lived PTY fixtures."""
 
-import tempfile
+import signal
 import socket
+import tempfile
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
@@ -65,13 +66,20 @@ class ResourceTests(unittest.TestCase):
                         ws.socket.shutdown(socket.SHUT_RDWR)  # no WebSocket Close
                 wait_reaped(parent, child)
 
-    def test_server_shutdown_reaps_group(self):
-        with server("exit_leader = False\n" + TREE) as app, app.connect() as ws:
-            initialize(ws)
-            parent, child = map(int, output_until(ws).split())
-            app.process.terminate()
-            app.process.wait(timeout=5)
-            wait_reaped(parent, child)
+    def test_server_shutdown_reaps_groups(self):
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(sig=sig), server("exit_leader = False\n" + TREE) as app, ExitStack() as stack:
+                pids = []
+                for index in range(4):
+                    ws = stack.enter_context(app.connect())
+                    initialize(ws)
+                    pids.extend(map(int, output_until(ws).split()))
+                    if index % 2:
+                        ws.send(b"2")
+                        self.assertTrue(ws.ping().wait(3))
+                app.process.send_signal(sig)
+                self.assertEqual(app.process.wait(timeout=5), 0)
+                wait_reaped(*pids)
 
     def test_exit_with_inherited_slave(self):
         # The descendant keeps the slave open. Waiting only for PTY EOF hangs.
@@ -142,3 +150,55 @@ class ResourceTests(unittest.TestCase):
             initialize(ws)
             pid = int(expect_closed(ws, 1011))
             wait_reaped(pid)
+
+    def test_live_session_reaps_adopted_children_without_consuming_leader(self):
+        # A long-running leader can outlive many short-lived grandchildren.
+        # The intermediate child exits before the file gate opens, so the
+        # service owns the adopted children, even if SIGCHLDs coalesce.
+        code = """
+            import os, signal, time
+            from pathlib import Path
+            signal.alarm(15)
+            if os.get_terminal_size().columns == 81:
+                print(os.getpid())
+                time.sleep(10)
+                os._exit(0)
+            middle = os.fork()
+            if not middle:
+                pids = []
+                for i in range(4):
+                    pid = os.fork()
+                    if not pid:
+                        signal.alarm(12)
+                        while not Path("go").exists():
+                            time.sleep(0.01)
+                        if i == 0:
+                            os.kill(os.getpid(), signal.SIGRTMIN)
+                        os._exit(i)
+                    pids.append(pid)
+                print(os.getppid(), *pids)
+                os._exit(0)
+            os.waitpid(middle, 0)
+            Path("adopted").touch()
+            while not Path("finish").exists():
+                time.sleep(0.01)
+            os._exit(17)
+        """
+        with server(code) as app, app.connect() as ws, app.connect() as peer:
+            initialize(peer, columns=81)
+            other = int(output_until(peer))
+            initialize(ws)
+            leader, *orphans = map(int, output_until(ws).split())
+            self.assertEqual(len(orphans), 4)
+            eventually((app.root / "adopted").exists)
+            ws.send(b"2")
+            self.assertTrue(ws.ping().wait(3))
+            (app.root / "go").touch()
+            wait_reaped(*orphans)
+            ws.send(b"3")
+            self.assertTrue(Path(f"/proc/{leader}").exists())
+            (app.root / "finish").touch()
+            self.assertEqual(expect_closed(ws, 1011), b"")
+            wait_reaped(leader)
+            self.assertTrue(Path(f"/proc/{other}").exists())
+            self.assertTrue(peer.ping().wait(2))

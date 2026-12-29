@@ -15,11 +15,13 @@ use nix::{
     sys::{
         signal::{Signal, killpg},
         stat::Mode,
-        wait::waitpid,
     },
     unistd::Pid,
 };
-use tokio::io::unix::AsyncFd;
+use tokio::{
+    io::unix::AsyncFd,
+    signal::unix::{SignalKind, signal},
+};
 
 pub struct Pty {
     master: AsyncFd<PtyMaster>,
@@ -89,7 +91,19 @@ impl Pty {
     }
 
     pub async fn exited(&self) -> io::Result<()> {
-        let _ready = self.pidfd.readable().await?;
+        // Subscribe before scanning: an orphan may exit during startup, or
+        // while this session is paused. SIGCHLD notifications may coalesce.
+        let mut changes = signal(SignalKind::child())?;
+        loop {
+            self.group.reap_orphans()?;
+            tokio::select! {
+                ready = self.pidfd.readable() => {
+                    let _ready = ready?;
+                    break;
+                }
+                _ = changes.recv() => {}
+            }
+        }
         // Keep the leader waitable until we have signalled the whole group.
         self.group.kill();
         Ok(())
@@ -155,16 +169,45 @@ impl Group {
         let _ = killpg(self.id(), Signal::SIGKILL);
     }
 
+    fn reap_orphans(&self) -> io::Result<()> {
+        let leader = self.id().as_raw() as u32;
+        loop {
+            let pid = wait_exit(libc::P_PGID, leader, libc::WNOWAIT | libc::WNOHANG)?;
+            if pid == 0 || pid == leader {
+                return Ok(());
+            }
+            // Only this guard waits on children from this process group.
+            wait_exit(libc::P_PID, pid, libc::WNOHANG)?;
+        }
+    }
+
     fn reap(&mut self) -> io::Result<ExitStatus> {
         let pgid = self.id();
         self.kill();
         let status = self.0.take().expect("live group").wait()?;
         // Only this session's newly adopted descendants, never other sessions.
         loop {
-            match waitpid(Pid::from_raw(-pgid.as_raw()), None) {
-                Ok(_) | Err(Errno::EINTR) => continue,
+            match wait_exit(libc::P_PGID, pgid.as_raw() as u32, 0) {
+                Ok(_) => continue,
                 Err(Errno::ECHILD) => return Ok(status),
                 Err(e) => return Err(e.into()),
+            }
+        }
+    }
+}
+
+// Only need si_pid, not the exit signal (which can be a real-time signal
+// outside nix::Signal). A successful nonblocking poll returns zero if idle.
+fn wait_exit(kind: libc::idtype_t, id: libc::id_t, flags: i32) -> nix::Result<u32> {
+    // SAFETY: waitid writes a siginfo_t. Zero initialization keeps si_pid
+    // defined even when WNOHANG reports no waitable child.
+    unsafe {
+        let mut info = std::mem::zeroed::<libc::siginfo_t>();
+        loop {
+            match Errno::result(libc::waitid(kind, id, &mut info, libc::WEXITED | flags)) {
+                Ok(_) => return Ok(info.si_pid() as u32),
+                Err(Errno::EINTR) => continue,
+                Err(e) => return Err(e),
             }
         }
     }
