@@ -59,6 +59,10 @@ Firefox 在真实突发流中会先积压超过 4 MiB 才处理 PAUSE。现有�
 
 主分支使用 `main`。CI 只读仓库内容并关闭 checkout 凭据持久化，固定 checkout 提交。标准 Ubuntu 24.04 的 x86_64 和 ARM64 作业编译各自的静态 Linux 程序并运行黑盒测试，x86_64 另测无头 Chromium。独立作业检查 Rust 1.90。默认 CI 不启用可写路径、不创建发行版。actionlint 1.7.12 本地检查通过。配置了托管作业不等于托管作业已经通过，远程状态仅以实际检查记录为准。
 
+### 候选打包与验收
+
+`22ac583` 的服务在 x86_64 musl 和 QEMU AArch64 musl 上分别通过 28 项黑盒测试。可在干净提交运行 `python3 scripts/package.py --output 新目录`，自动构建两个目标，检查 ELF 架构、动态加载器和本地路径，打包源码、二进制及许可，生成 SHA256SUMS。此命令不创建 Git 标签或远程资源。二进制发布前核对可执行文件 SHA-256 与固定受测副本一致。确定性与独立目录复现以最终测试报告为准。
+
 ## 上游研究与对应关系
 
 基线为 [tsl0922/ttyd 1.7.7](https://github.com/tsl0922/ttyd/tree/40e79c706be14029b391f369bee6613c31667abb)，提交 `40e79c706be14029b391f369bee6613c31667abb`。对照该版本的 C 服务端和 TypeScript 客户端，用 Rust 重写会话管理。未链接 C 服务端，未移植终端解析或渲染算法。
