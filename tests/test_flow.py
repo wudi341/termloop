@@ -46,12 +46,24 @@ class FlowTests(unittest.TestCase):
     def test_nonreading_client_cannot_queue_unbounded_output(self):
         # Offer 64 MiB to a small receiver without reading any payload. The PTY
         # writer must block, then be reaped by the server's send deadline.
-        with server("blocks = 8192\n" + WRITER) as app, app.connect(max_queue=1) as ws:
+        program = """
+import os
+if os.get_terminal_size().columns == 90:
+    print("unblocked")
+    raise SystemExit(0)
+blocks = 8192
+"""
+        with server(program + WRITER) as app, app.connect(max_queue=1) as ws:
             ws.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 32768)
             initialize(ws)
             pid = int(output_until(ws))
             (app.root / "go").touch()
             eventually((app.root / "writing").exists)
+            # A blocked sink must not prevent a different PTY from running.
+            with app.connect() as peer:
+                initialize(peer, columns=90)
+                self.assertEqual(expect_closed(peer, 1000), b"unblocked\r\n")
+            self.assertTrue(Path(f"/proc/{pid}").exists())
             eventually(lambda: not Path(f"/proc/{pid}").exists(), timeout=8)
             self.assertFalse((app.root / "finished").exists())
             self.assertIsNone(app.process.poll())

@@ -34,7 +34,10 @@ class BoundaryTests(unittest.TestCase):
             owned = {fd.readlink().name for fd in (proc / "fd").iterdir()}
             listeners = []
             for table in ("tcp", "tcp6"):
-                for line in (proc / "net" / table).read_text().splitlines()[1:]:
+                path = proc / "net" / table
+                if table == "tcp6" and not path.exists():  # IPv6 may be compiled out.
+                    continue
+                for line in path.read_text().splitlines()[1:]:
                     row = line.split()
                     if row[3] == "0A" and f"socket:[{row[9]}]" in owned:
                         listeners.append((table, row[1]))
