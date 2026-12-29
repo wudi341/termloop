@@ -25,13 +25,17 @@ for i in range({rows}):
 """
 
 
-def lines(ws):
+def lines(ws, window=0):
+    frames = 0
     buf = bytearray()
     while True:
         frame = ws.recv(timeout=5)
         if not isinstance(frame, bytes) or frame[:1] != b"0" or len(frame) > 8193:
             raise AssertionError("bad output frame")
         buf.extend(frame[1:])
+        frames += 1
+        if window and frames % window == 0:
+            ws.send(b"3")
         while b"\n" in buf:
             line, _, buf = buf.partition(b"\n")
             yield line.removesuffix(b"\r")
@@ -45,8 +49,9 @@ def reap(*pids):
 
 def steady(app, stop, ready, index):
     with app.connect() as ws:
-        initialize(ws, columns=90 + index)
-        stream = lines(ws)
+        window = 32 if index else 0
+        initialize(ws, columns=90 + index, window=window)
+        stream = lines(ws, window)
         pid = int(next(stream))
         ready.set()
         pauses = count = 0
@@ -66,7 +71,7 @@ def steady(app, stop, ready, index):
     reap(pid)
     if count == 0:
         raise AssertionError("no output on a steady connection")
-    return {"rows": count, "pauses": pauses}
+    return {"rows": count, "pauses": pauses, "output_window": window}
 
 
 def cycle(app):

@@ -74,17 +74,18 @@ def server(code, *, pass_fds=(), args=()):
                     raise
 
 
-def initialize(ws, columns=80, rows=24):
-    ws.send(json.dumps(dict(AuthToken="", columns=columns, rows=rows)).encode())
-    read_settings(ws)
+def initialize(ws, columns=80, rows=24, *, window=0):
+    settings = {"outputWindow": window} if window else {}
+    ws.send(json.dumps(dict(AuthToken="", columns=columns, rows=rows, **settings)).encode())
+    read_settings(ws, settings)
 
 
-def read_settings(ws):
+def read_settings(ws, settings=None):
     title = ws.recv(timeout=3)
     prefs = ws.recv(timeout=3)
     if ws.subprotocol != "tty" or not isinstance(title, bytes) or not title.startswith(b"1"):
         raise AssertionError(f"missing tty subprotocol or title: {title!r}")
-    if not isinstance(prefs, bytes) or not prefs.startswith(b"2") or json.loads(prefs[1:]) != {}:
+    if not isinstance(prefs, bytes) or not prefs.startswith(b"2") or json.loads(prefs[1:]) != (settings or {}):
         raise AssertionError(f"invalid preferences {prefs!r}")
 
 

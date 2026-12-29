@@ -93,10 +93,13 @@ print("END-OF-STREAM")
         sent = []
         page.on("websocket", lambda ws: ws.on("framesent", lambda frame: sent.append(frame)))
         page.goto(url)
-        expect(page.locator("#status")).to_have_text("会话结束", timeout=90000)
+        page.wait_for_function("""() => ["closed", "error"].includes(
+            document.querySelector("#status").dataset.state)""", timeout=90000)
+        expect(page.locator("#status")).to_have_text("会话结束")
         expect(page.locator(".xterm-rows")).to_contain_text("END-OF-STREAM", timeout=15000)
         assert sent[0].startswith(b"{") and not any(x.startswith(b"0") for x in sent)
-        print(f"PASS burst tail, pause/resume {sent.count(b'2')}/{sent.count(b'3')}")
+        assert sent.count(b"3") >= 32
+        print(f"PASS burst tail, completed batches {sent.count(b'3')}")
 
 
 def main():

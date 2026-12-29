@@ -43,6 +43,9 @@ new ResizeObserver(fitWindow).observe(container);
 const socket = new WebSocket("ws://" + location.host + "/ws", "tty");
 socket.binaryType = "arraybuffer";
 const encoder = new TextEncoder();
+const outputWindow = 32;
+let windowed = false;
+let completed = 0;
 let stopped = false;
 
 function showStatus(message, state) {
@@ -73,7 +76,7 @@ function dimensions() {
 
 socket.onopen = () => {
   if (stopped) return;
-  send(JSON.stringify({ AuthToken: "", ...dimensions() }));
+  send(JSON.stringify({ AuthToken: "", ...dimensions(), outputWindow }));
   terminal.onResize(() => send("1" + JSON.stringify(dimensions())));
   disconnect.disabled = false;
   showStatus("已连接", "live");
@@ -88,7 +91,17 @@ let paused = false;
 socket.onmessage = ({ data }) => {
   if (stopped || !(data instanceof ArrayBuffer)) return;
   const frame = new Uint8Array(data);
-  // Ignore title and preferences. Neither may override our local UI policy.
+  // Only accept confirmation of the requested window. Never apply remote
+  // renderer preferences or a title to this read-only page.
+  if (frame[0] === 0x32 && frame.length <= 128) {
+    try {
+      const options = JSON.parse(new TextDecoder().decode(frame.subarray(1)));
+      windowed = options.outputWindow === outputWindow;
+    } catch {
+      // An upstream ttyd without this extension uses PAUSE/RESUME below.
+    }
+    return;
+  }
   if (frame[0] !== 0x30 || frame.length < 2) return;
   const bytes = frame.length - 1;
   if (pendingBytes + bytes > 4 * 1024 * 1024 || pendingWrites >= 2048) {
@@ -97,14 +110,17 @@ socket.onmessage = ({ data }) => {
   }
   pendingBytes += bytes;
   pendingWrites++;
-  if (!paused && (pendingBytes >= 256 * 1024 || pendingWrites >= 128)) {
+  if (!windowed && !paused && (pendingBytes >= 256 * 1024 || pendingWrites >= 128)) {
     paused = true;
     send("2");
   }
   terminal.write(frame.subarray(1), () => {
     pendingBytes -= bytes;
     pendingWrites--;
-    if (paused && pendingBytes <= 64 * 1024 && pendingWrites <= 32) {
+    if (windowed && ++completed === outputWindow) {
+      completed = 0;
+      send("3");
+    } else if (paused && pendingBytes <= 64 * 1024 && pendingWrites <= 32) {
       paused = false;
       send("3");
     }

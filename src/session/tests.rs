@@ -21,7 +21,7 @@ async fn isolated_input() {
                 ]
                 .map(std::ffi::OsString::from);
                 let pty = Pty::spawn(&argv, 80, 24).unwrap();
-                let result = relay(&mut ws, &pty, true).await;
+                let result = relay(&mut ws, &pty, false, true).await;
                 assert!(pty.finish().unwrap().success());
                 result.unwrap();
                 ws.send(Message::Close(None)).await.unwrap();

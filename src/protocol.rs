@@ -1,6 +1,9 @@
 //! Binary command bytes from ttyd 1.7.7 src/server.h.
 use serde::Deserialize;
 
+// Opt-in number of output frames between browser render acknowledgements.
+pub const OUTPUT_WINDOW: u8 = 32;
+
 #[derive(Deserialize, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Size {
@@ -19,23 +22,26 @@ impl Size {
 struct Init {
     #[serde(rename = "AuthToken", default)]
     token: String,
+    #[serde(rename = "outputWindow", default)]
+    output_window: u8,
     columns: u16,
     rows: u16,
 }
 
-pub fn initial(data: &[u8]) -> Option<Size> {
+pub fn initial(data: &[u8]) -> Option<(Size, bool)> {
     if !data.starts_with(b"{") {
         return None;
     }
     let Init {
         token,
+        output_window,
         columns,
         rows,
     } = serde_json::from_slice(data).ok()?;
-    if !token.is_empty() {
+    if !token.is_empty() || !matches!(output_window, 0 | OUTPUT_WINDOW) {
         return None;
     }
-    Size { columns, rows }.checked()
+    Some((Size { columns, rows }.checked()?, output_window != 0))
 }
 
 #[derive(Debug, PartialEq)]
@@ -68,18 +74,25 @@ mod tests {
             columns: 1,
             rows: 1,
         };
-        assert_eq!(initial(br#"{"rows":1,"columns":1}"#), Some(minimal));
         assert_eq!(
-            initial(br#"{"AuthToken":"","columns":512,"rows":256}"#),
-            Some(Size {
-                columns: 512,
-                rows: 256
-            })
+            initial(br#"{"rows":1,"columns":1}"#),
+            Some((minimal, false))
+        );
+        assert_eq!(
+            initial(br#"{"AuthToken":"","columns":512,"rows":256,"outputWindow":32}"#),
+            Some((
+                Size {
+                    columns: 512,
+                    rows: 256
+                },
+                true
+            ))
         );
         for data in [
             &b"{}"[..],
             b"[]",
             br#"{"rows":1,"columns":2,"command":"test"}"#,
+            br#"{"rows":1,"columns":2,"outputWindow":33}"#,
             br#"{"rows":1,"columns":2,"AuthToken":"dummy"}"#,
             br#"{"rows":1,"columns":2,"rows":3}"#,
             br#"{"rows":1,"columns":65536}"#,

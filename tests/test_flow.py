@@ -6,6 +6,8 @@ import time
 import unittest
 from pathlib import Path
 
+from websockets.exceptions import ConnectionClosedOK
+
 from support import eventually, expect_closed, initialize, output_until, server
 
 
@@ -80,3 +82,27 @@ class FlowTests(unittest.TestCase):
                 app.process.send_signal(signal.SIGCONT)
             time.sleep(0.5)
             self.assertTrue(ws.ping().wait(3))
+
+    def test_windowed_browser_never_receives_more_than_one_batch(self):
+        # A browser can buffer data outside JS. Without ACKs the service
+        # must stop reading the PTY exactly at the negotiated frame count.
+        code = "import sys; sys.stdout.buffer.write(b'W' * 1048576)"
+        with server(code) as app, app.connect() as ws:
+            initialize(ws, window=32)
+            payload = bytearray()
+            frames = 0
+            with self.assertRaises(ConnectionClosedOK) as closed:
+                while True:
+                    frame = ws.recv(timeout=4)
+                    self.assertEqual(frame[:1], b"0")
+                    self.assertTrue(2 <= len(frame) <= 8193)
+                    payload.extend(frame[1:])
+                    frames += 1
+                    if frames % 32 == 0:
+                        if frames == 32:
+                            self.assertTrue(ws.ping().wait(3))
+                            with self.assertRaises(TimeoutError):
+                                ws.recv(timeout=0.3)
+                        ws.send(b"3")
+            self.assertEqual(closed.exception.rcvd.code, 1000)
+            self.assertEqual(payload, b'W' * 1048576)

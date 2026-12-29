@@ -9,7 +9,7 @@ use tokio::{
 
 use crate::{
     http::Config,
-    protocol::{self, Control, Size},
+    protocol::{self, Control, OUTPUT_WINDOW, Size},
     pty::Pty,
 };
 
@@ -65,7 +65,7 @@ async fn receive(ws: &mut WebSocket) -> Result<Message, Fault> {
     }
 }
 
-async fn init(ws: &mut WebSocket) -> Result<Size, Fault> {
+async fn init(ws: &mut WebSocket) -> Result<(Size, bool), Fault> {
     loop {
         if let Message::Binary(data) = receive(ws).await? {
             return protocol::initial(&data).ok_or(Fault::Policy);
@@ -74,7 +74,7 @@ async fn init(ws: &mut WebSocket) -> Result<Size, Fault> {
 }
 
 async fn serve(ws: &mut WebSocket, cfg: Arc<Config>) -> Result<(), Fault> {
-    let size = timeout(IO_TIMEOUT, init(ws))
+    let (size, windowed) = timeout(IO_TIMEOUT, init(ws))
         .await
         .map_err(|_| Fault::Policy)??;
     let pty = tokio::task::spawn_blocking(move || Pty::spawn(&cfg.argv, size.columns, size.rows))
@@ -88,6 +88,7 @@ async fn serve(ws: &mut WebSocket, cfg: Arc<Config>) -> Result<(), Fault> {
     let result = relay(
         ws,
         &pty,
+        windowed,
         #[cfg(test)]
         false,
     )
@@ -105,10 +106,20 @@ async fn serve(ws: &mut WebSocket, cfg: Arc<Config>) -> Result<(), Fault> {
     }
 }
 
-async fn relay(ws: &mut WebSocket, pty: &Pty, #[cfg(test)] probe: bool) -> Result<(), Fault> {
-    for init in ["1Termloop", "2{}"] {
-        send(ws, Message::binary(init)).await?;
-    }
+async fn relay(
+    ws: &mut WebSocket,
+    pty: &Pty,
+    windowed: bool,
+    #[cfg(test)] probe: bool,
+) -> Result<(), Fault> {
+    send(ws, Message::binary("1Termloop")).await?;
+    let preferences = if windowed {
+        Message::binary(format!(r#"2{{"outputWindow":{OUTPUT_WINDOW}}}"#))
+    } else {
+        Message::binary("2{}")
+    };
+    send(ws, preferences).await?;
+    let mut sent = 0;
     let mut chunk = [0u8; 8193];
     chunk[0] = b'0';
     let mut exited = std::pin::pin!(pty.exited());
@@ -167,6 +178,15 @@ async fn relay(ws: &mut WebSocket, pty: &Pty, #[cfg(test)] probe: bool) -> Resul
                 }
                 // One flushed message per read, no unbounded intermediate queue.
                 send(ws, Message::binary(chunk[..=len].to_vec())).await?;
+                // Native browser WebSocket queues can run ahead of JavaScript.
+                // For opted-in clients, pause before sending another batch.
+                if windowed {
+                    sent += 1;
+                    if sent == OUTPUT_WINDOW {
+                        sent = 0;
+                        paused_until = Some(Instant::now() + MAX_PAUSE);
+                    }
+                }
             }
         }
     }

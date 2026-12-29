@@ -105,6 +105,8 @@ class BoundaryTests(unittest.TestCase):
                 b'{"columns":80,"rows":257}', b'{"columns":80,"rows":-1}',
                 b'{"columns":"80","rows":24}', b'{"columns":80,"columns":81,"rows":24}',
                 b'{"columns":80,"rows":24,"args":["extra"]}',
+                b'{"columns":80,"rows":24,"outputWindow":31}',
+                b'{"columns":80,"rows":24,"outputWindow":"32"}',
             ):
                 with self.subTest(message=message), app.connect() as ws:
                     ws.send(message)
