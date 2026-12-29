@@ -1,0 +1,7 @@
+*.sh text eol=lf
+*.png binary
+# These files are byte-for-byte release assets under web/SHA256SUMS.
+web/xterm.js -text
+web/xterm.css -text
+web/fit.js -text
+web/LICENSE.* -text

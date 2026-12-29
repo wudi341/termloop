@@ -1,8 +1,8 @@
 # Changelog
 
-## v0.1.0
+## v0.1.0 (unreleased)
 
-First standalone release of Termloop.
+First standalone version of Termloop.
 
 - View the PTY of a fixed local program from an embedded xterm.js client.
 - Bind only to IPv4 loopback, check Host and WebSocket Origin, and keep production input disabled.
