@@ -25,6 +25,8 @@ const LICENSES: &str = concat!(
     include_str!("../web/LICENSE.vscode"),
     "\n\n",
     include_str!("../THIRD_PARTY.txt"),
+    "\nStatic musl builds\n",
+    include_str!("../licenses/musl-COPYRIGHT"),
 );
 
 pub struct Config {

@@ -1,6 +1,7 @@
 [package]
 name = "termloop"
 version = "0.1.0"
+authors = ["wudi341 and Termloop contributors"]
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
@@ -21,3 +22,7 @@ tokio = { version = "1.55.1", features = ["macros", "rt", "net", "signal", "sync
 
 [dev-dependencies]
 tokio-tungstenite = "0.29"
+
+[profile.release]
+strip = "symbols"
+lto = "thin"

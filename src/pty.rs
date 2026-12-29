@@ -135,6 +135,7 @@ impl Pty {
             let mut ready = self.master.readable().await?;
             match ready.try_io(|fd| fd.get_ref().read(buf)) {
                 Ok(Err(e)) if e.raw_os_error() == Some(libc::EIO) => return Ok(0),
+                Ok(Err(e)) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Ok(res) => return res,
                 Err(_) => continue,
             }
