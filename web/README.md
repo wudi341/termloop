@@ -25,4 +25,4 @@ Rust 编译时嵌入这组资源。运行时只访问当前回环地址，不需
 python3 web/vendor.py && (cd web && sha256sum -c SHA256SUMS)
 ```
 
-可选测试 `python3 web/check_flow.py` 需要 Playwright Python 和 Chromium，实测版本分别为 1.62.0 和 156.0.8078.79。脚本用 Playwright 拦截 HTTP 和 WebSocket，在无头浏览器内检查真实 xterm.js 的中文渲染、窗口变化和标题策略，再挂起写回调来模拟慢渲染器，检查两组暂停与恢复阈值及 4 MiB 超限断开。整个测试无需监听端口或启动 PTY。
+可选测试 `python3 web/check_flow.py` 需要 Playwright Python 和 Chromium，实测版本分别为 1.62.0 和 156.0.8078.79。脚本用 Playwright 拦截 HTTP 和 WebSocket，在无头浏览器内检查真实 xterm.js 的中文渲染、窗口变化和标题策略，再挂起写回调来模拟慢渲染器。协商窗口时检查连续两批都等第 32 次写回调才发送恢复。未协商时检查字节和条数阈值及 4 MiB 超限断开。整个测试无需监听端口或启动 PTY。

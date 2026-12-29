@@ -20,7 +20,7 @@ def serve_asset(route):
     route.fulfill(path=WEB / (path[1:] or "index.html"))
 
 
-def check(page):
+def check(page, *, windowed):
     received, sockets, errors = [], [], []
 
     def connect(socket):
@@ -40,7 +40,27 @@ def check(page):
     wait_for_messages(1)
     hello = json.loads(received[0])
     assert isinstance(received[0], bytes) and hello["AuthToken"] == ""
+    assert hello["outputWindow"] == 32
     socket = sockets[0]
+    if windowed:
+        # A slow renderer has received the data but not finished using it.
+        # Neither arrival nor the 31st callback may acknowledge this batch.
+        page.evaluate("""() => {
+            window.held = [];
+            Terminal.prototype.write = (data, done) => held.push(done);
+        }""")
+        socket.send(b'2{"outputWindow":32}')
+        for batch in range(2):
+            for _ in range(32):
+                socket.send(b"0" + b"x" * 8192)
+            page.wait_for_function("held.length === 32", timeout=5000)
+            page.evaluate("() => held.splice(0, 31).forEach(done => done())")
+            page.wait_for_timeout(50)
+            assert received[1:] == [b"3"] * batch
+            page.evaluate("() => held.shift()()")
+            wait_for_messages(batch + 2)
+        assert received[1:] == [b"3", b"3"] and not errors
+        return
     socket.send(b"1spoof")
     socket.send(b'2{"disableStdin":false}')
     socket.send("0\x1b[32m本地终端\x1b[0m".encode())
@@ -82,7 +102,10 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
         try:
-            check(browser.new_page(viewport={"width": 800, "height": 400}))
+            for windowed in (True, False):
+                page = browser.new_page(viewport={"width": 800, "height": 400})
+                check(page, windowed=windowed)
+                page.context.close()
             print(f"PASS Chromium {browser.version} · read-only UI and render queue")
         finally:
             browser.close()
