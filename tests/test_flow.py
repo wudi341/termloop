@@ -106,3 +106,21 @@ class FlowTests(unittest.TestCase):
                         ws.send(b"3")
             self.assertEqual(closed.exception.rcvd.code, 1000)
             self.assertEqual(payload, b'W' * 1048576)
+
+    def test_pause_barrier_with_a_full_client_queue(self):
+        from soak import pause_and_drain
+
+        code = """
+            import sys, time
+            from pathlib import Path
+            sys.stdout.buffer.write(b'X' * 65536)
+            Path("offered").touch()
+            time.sleep(12)
+        """
+        with server(code) as app, app.connect(max_queue=1) as ws:
+            initialize(ws)
+            eventually((app.root / "offered").exists)
+            # The Pong is behind queued PTY data. Drain until the server
+            # acknowledges the pause before attempting a simulated TCP loss.
+            pause_and_drain(ws)
+            self.assertTrue(ws.ping().wait(3))

@@ -74,22 +74,40 @@ def steady(app, stop, ready, index):
     return {"rows": count, "pauses": pauses, "output_window": window}
 
 
+def pause_and_drain(ws):
+    # The synchronous client suspends its entire receiver (including Pong)
+    # when its frame queue is full. Read in-flight data until the barrier.
+    ws.send(b"2")
+    pong = ws.ping()
+    deadline = time.monotonic() + 5
+    while True:
+        if time.monotonic() >= deadline:
+            raise AssertionError("pause barrier timed out")
+        try:
+            frame = ws.recv(timeout=0.05)
+        except TimeoutError:
+            # One socket read can enqueue both PTY data and the Pong. Wait
+            # for the application queue to empty as well as the Pong.
+            if pong.is_set():
+                return
+            continue
+        if not isinstance(frame, bytes) or not frame.startswith(b"0"):
+            raise AssertionError("unexpected frame during pause")
+
+
 def cycle(app):
     with app.connect() as normal, app.connect() as abrupt:
         initialize(normal)
         initialize(abrupt)
         pids = [int(next(lines(ws))) for ws in (normal, abrupt)]
+        for ws in (normal, abrupt):
+            pause_and_drain(ws)
         try:
             with app.connect():
                 raise AssertionError("fifth session accepted")
         except InvalidStatus as err:
             if err.response.status_code != 503:
                 raise
-        # Stop outbound data before cutting TCP. This avoids racing the
-        # client's own reader thread with in-flight frames at shutdown.
-        abrupt.send(b"2")
-        if not abrupt.ping().wait(5):
-            raise AssertionError("pause barrier failed")
         abrupt.socket.shutdown(socket.SHUT_RDWR)
     reap(*pids)
 

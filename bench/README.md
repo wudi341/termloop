@@ -5,7 +5,7 @@
 在 Linux x86_64 上，从项目根目录执行。使用可读的 `/proc`、glibc、Python 3.11 或更新版本及 `websockets==16.0`。负载由 `/usr/bin/python3` 独立运行，只用标准库。请等编译、其他测试结束后再测量。
 
 ```sh
-cargo build --locked --release
+./scripts/build-linux.sh x86_64-unknown-linux-musl
 python3 -m venv .venv
 .venv/bin/python -m pip install websockets==16.0
 (
@@ -20,7 +20,7 @@ python3 -m venv .venv
   chmod u+x ttyd.x86_64
   ./ttyd.x86_64 --version
 )
-.venv/bin/python bench/compare.py --ttyd target/reference/ttyd.x86_64 > target/results.json
+.venv/bin/python bench/compare.py --ttyd target/reference/ttyd.x86_64 --termloop target/x86_64-unknown-linux-musl/release/termloop --rounds 10 > target/results.json
 ```
 
 对照程序来自 [ttyd 1.7.7 官方发行页](https://github.com/tsl0922/ttyd/releases/tag/1.7.7)。Linux x86_64 静态二进制显示 `ttyd version 1.7.7-40e79c7`，对应[上游源码](https://github.com/tsl0922/ttyd/tree/40e79c706be14029b391f369bee6613c31667abb)。脚本会在运行之前再检查文件摘要。原版二进制不随项目分发。
@@ -47,3 +47,14 @@ python3 -m venv .venv
 | `active_ms`、`verified_rows` | 工作窗口时长和核验完成的行数。 |
 
 此负载覆盖 PTY、服务、回环传输和 Python 客户端调度。浏览器下载、xterm.js 绘制与前端暂停机制未参与计时。单连接的应用层吞吐包含 Python 两端和系统调度，无法推断服务单独的吞吐上限。静态链接方式、依赖库、虚拟机调度和共享宿主机负载都可能影响结果，尤其是尾延迟。
+
+## 两个方向的浏览器互操作
+
+安装 [开发说明](../CONTRIBUTING.md) 中的 Playwright 和 Chromium，在工程根目录运行。第一项使用精确提交的上游 HTML 头文件，SHA-256 验证后解压。仅上游原页面由临时回环服务提供，后续请求由 Rust 接管相同端口。`/token` 和 `/ws` 都走真实服务。第二项使用上文已校验的官方 ttyd 作为服务端，以 `-I` 载入自带页面，仅通过 Playwright 提供其 JS、CSS 和图标。两项均保持默认只读。
+
+```sh
+git clone --depth 1 --branch 1.7.7 https://github.com/tsl0922/ttyd.git target/upstream-1.7.7
+export TERMLOOP_BIN="$PWD/target/x86_64-unknown-linux-musl/release/termloop"
+.venv/bin/python demo/check_upstream.py target/upstream-1.7.7/src/html.h
+.venv/bin/python bench/check_client.py --ttyd target/reference/ttyd.x86_64
+```
