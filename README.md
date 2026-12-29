@@ -1,6 +1,6 @@
 # Termloop
 
-A read-only, loopback-only PTY viewer written in Rust. Run one trusted local program per browser tab and watch its output in xterm.js. [English quick start](docs/BINARY.md) · [Protocol and design](HANDOFF.md) · [Test report](TEST_REPORT.md)
+A read-only, loopback-only PTY viewer written in Rust. Run one trusted local program per browser tab and watch its output in xterm.js. Build with `cargo build --locked --release` on Linux and run `target/release/termloop`. [English quick start](docs/BINARY.md) · [Protocol and design](HANDOFF.md) · [Test report](TEST_REPORT.md)
 
 Termloop 实现了 [ttyd 1.7.7](https://github.com/tsl0922/ttyd/releases/tag/1.7.7) 的只读协议子集。它把一个预先指定的本地程序接到伪终端，在浏览器中显示带颜色的输出，并随窗口变化同步行列数。终端由 xterm.js 渲染。前端已嵌入可执行文件，运行时无需 Node、CDN 或原版 ttyd。
 
