@@ -47,7 +47,7 @@ pub fn app(addr: SocketAddr, argv: Vec<OsString>) -> Router {
     let origin = format!("http://{host}");
     let csp = format!(
         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-        connect-src ws://{host}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        img-src http://{host}/favicon.svg; connect-src ws://{host}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
     )
     .parse()
     .expect("numeric loopback address");
@@ -182,6 +182,7 @@ async fn dispatch(cfg: Arc<Config>, req: Request) -> Result<Response, StatusCode
         "/fit.js" => ("text/javascript", include_str!("../web/fit.js")),
         "/licenses.txt" => ("text/plain; charset=utf-8", LICENSES),
         "/token" => ("application/json", r#"{"token":""}"#),
+        "/favicon.svg" => ("image/svg+xml", include_str!("../web/favicon.svg")),
         "/favicon.ico" => return Ok(StatusCode::NO_CONTENT.into_response()),
         "/ws" => {
             if single(h, ORIGIN) != Some(&cfg.origin) {

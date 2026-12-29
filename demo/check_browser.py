@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -14,7 +15,7 @@ from playwright.sync_api import expect, sync_playwright
 HERE = Path(__file__).resolve().parent
 
 
-def check(page, server, url, screenshot):
+def check_resize(page, server, url, screenshot):
     errors, frames, sockets = [], [], []
 
     def observe(socket):
@@ -57,28 +58,65 @@ def check(page, server, url, screenshot):
     print("PASS disconnect and reap")
 
 
+@contextmanager
+def local_page(browser, binary, *args):
+    with tempfile.TemporaryDirectory() as cwd, subprocess.Popen(
+        [binary, "--port", "0", "--", "/usr/bin/python3", "-I", "-S", *args],
+        env={}, cwd=cwd, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True
+    ) as server:
+        try:
+            assert select.select([server.stdout], [], [], 5)[0]
+            url = server.stdout.readline().strip()
+            assert re.fullmatch(r"http://127\.0\.0\.1:\d+/", url)
+            page = browser.new_page(viewport={"width": 920, "height": 480})
+            try:
+                yield page, server, url
+            finally:
+                page.context.close()
+        finally:
+            server.terminate()
+            server.wait(timeout=5)
+
+
+def check_burst(browser, binary):
+    # Exercise the real renderer and transport. The exact PAUSE count depends
+    # on scheduling, so only the deterministic mock checks thresholds.
+    workload = r"""
+import signal, sys
+signal.alarm(90)
+buf = (b"Z"*126 + b"\n")*64
+for _ in range(1024):
+    sys.stdout.buffer.write(buf)
+print("END-OF-STREAM")
+"""
+    with local_page(browser, binary, "-c", workload) as (page, _, url):
+        sent = []
+        page.on("websocket", lambda ws: ws.on("framesent", lambda frame: sent.append(frame)))
+        page.goto(url)
+        expect(page.locator("#status")).to_have_text("会话结束", timeout=90000)
+        expect(page.locator(".xterm-rows")).to_contain_text("END-OF-STREAM", timeout=15000)
+        assert sent[0].startswith(b"{") and not any(x.startswith(b"0") for x in sent)
+        print(f"PASS burst tail, pause/resume {sent.count(b'2')}/{sent.count(b'3')}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--screenshot")
+    parser.add_argument("--browser", choices=["chromium", "firefox"], default="chromium")
     args = parser.parse_args()
     binary = Path(os.getenv("TERMLOOP_BIN", HERE.parent / "target/debug/termloop")).resolve()
-    with tempfile.TemporaryDirectory() as cwd, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
-        print("Chromium", browser.version)
-        with subprocess.Popen(
-            [binary, "--port", "0", "--", "/usr/bin/python3", "-I", "-S", HERE / "output.py"],
-            env={}, cwd=cwd, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True
-        ) as server:
-            try:
-                assert select.select([server.stdout], [], [], 5)[0]
-                url = server.stdout.readline().strip()
-                assert re.fullmatch(r"http://127\.0\.0\.1:\d+/", url)
-                page = browser.new_page(viewport={"width": 920, "height": 480})
-                check(page, server, url, args.screenshot)
-            finally:
-                server.terminate()
-                server.wait(timeout=5)
-                browser.close()
+    with sync_playwright() as playwright:
+        if args.browser == "chromium":
+            browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
+        else:
+            browser = playwright.firefox.launch()
+        try:
+            print(args.browser, browser.version)
+            with local_page(browser, binary, HERE / "output.py") as (page, server, url):
+                check_resize(page, server, url, args.screenshot)
+            check_burst(browser, binary)
+        finally:
+            browser.close()
 
 
 if __name__ == "__main__":

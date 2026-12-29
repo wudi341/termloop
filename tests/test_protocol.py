@@ -48,6 +48,11 @@ class BoundaryTests(unittest.TestCase):
             self.assertIn(b"/xterm.js", body)
             self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
             self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+            self.assertIn(f"img-src {app.origin}/favicon.svg;", headers["Content-Security-Policy"])
+            self.assertIn(b'href="/favicon.svg"', body)
+            status, mime, image = request_http(app, "/favicon.svg")
+            self.assertEqual((status, mime["Content-Type"]), (200, "image/svg+xml"))
+            self.assertTrue(image.startswith(b"<svg"))
             self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
             self.assertNotIn("Access-Control-Allow-Origin", headers)
             for asset in ("xterm.js", "xterm.css", "app.js", "fit.js", "style.css", "licenses.txt"):

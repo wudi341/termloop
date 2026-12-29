@@ -20,6 +20,11 @@ PROJECT = Path(__file__).resolve().parents[1]
 BINARY = Path(os.environ.get("TERMLOOP_BIN", PROJECT / "target/debug/termloop")).resolve()
 
 
+# Pass the target itself as argv[1] under emulation. Fixture environment
+# sanitization must never cause a launcher to select a different binary.
+RUNNER = os.environ.get("TERMLOOP_RUNNER")
+
+
 class Server:
     def __init__(self, process, root):
         self.process = process
@@ -44,13 +49,15 @@ class Server:
 
 
 @contextmanager
-def server(code, *, pass_fds=()):
+def server(code, *, pass_fds=(), args=()):
     with tempfile.TemporaryDirectory(prefix="termloop-test-") as folder:
         argv = [BINARY, "--port", "0", "--"]
+        if RUNNER:
+            argv.insert(0, Path(RUNNER).resolve(strict=True))
         if code is None:
             argv.append(Path(folder) / "missing-executable")
         else:
-            argv.extend([sys.executable, "-I", "-u", "-c", textwrap.dedent(code)])
+            argv.extend([sys.executable, "-I", "-u", "-c", textwrap.dedent(code), *args])
         with subprocess.Popen(
             argv, cwd=folder, env={"TERMLOOP_PARENT_ONLY": "sentinel"},
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, pass_fds=pass_fds,

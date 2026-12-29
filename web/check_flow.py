@@ -14,7 +14,7 @@ HOST = "127.0.0.1:7681"
 
 def serve_asset(route):
     path = urlsplit(route.request.url).path
-    if path not in {"/", "/app.js", "/style.css", "/xterm.js", "/xterm.css", "/fit.js"}:
+    if path not in {"/", "/app.js", "/style.css", "/xterm.js", "/xterm.css", "/fit.js", "/favicon.svg"}:
         route.fulfill(status=404)
         return
     route.fulfill(path=WEB / (path[1:] or "index.html"))

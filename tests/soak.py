@@ -80,6 +80,11 @@ def cycle(app):
         except InvalidStatus as err:
             if err.response.status_code != 503:
                 raise
+        # Stop outbound data before cutting TCP. This avoids racing the
+        # client's own reader thread with in-flight frames at shutdown.
+        abrupt.send(b"2")
+        if not abrupt.ping().wait(5):
+            raise AssertionError("pause barrier failed")
         abrupt.socket.shutdown(socket.SHUT_RDWR)
     reap(*pids)
 
