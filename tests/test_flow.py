@@ -1,0 +1,66 @@
+"""Bounded stream behavior, including a client that stops consuming entirely."""
+
+import socket
+import unittest
+from pathlib import Path
+
+from support import eventually, expect_closed, initialize, output_until, server
+
+
+# The file gate prevents any payload racing ahead of a pause or test setup.
+WRITER = """
+import os, signal, sys, time
+from pathlib import Path
+signal.alarm(15)
+print(os.getpid())
+while not Path("go").exists():
+    time.sleep(0.01)
+Path("writing").touch()
+chunk = b"0123456789abcdef" * 512
+for _ in range(blocks):
+    sys.stdout.buffer.write(chunk)
+Path("finished").touch()
+"""
+
+
+class FlowTests(unittest.TestCase):
+    def test_pause_stops_producer_then_resume_is_lossless(self):
+        with server("blocks = 64\n" + WRITER) as app, app.connect() as ws:
+            initialize(ws)
+            output_until(ws)
+            ws.send(b"2")
+            self.assertTrue(ws.ping().wait(2))  # Pause reached the server.
+            (app.root / "go").touch()
+            eventually((app.root / "writing").exists)
+            with self.assertRaises(TimeoutError):
+                ws.recv(timeout=0.25)
+            self.assertFalse((app.root / "finished").exists())
+            ws.send(b"3")
+            self.assertEqual(expect_closed(ws, 1000), b"0123456789abcdef" * (512 * 64))
+            self.assertTrue((app.root / "finished").exists())
+
+    def test_nonreading_client_cannot_queue_unbounded_output(self):
+        # Offer 64 MiB to a small receiver without reading any payload. The PTY
+        # writer must block, then be reaped by the server's send deadline.
+        with server("blocks = 8192\n" + WRITER) as app, app.connect(max_queue=1) as ws:
+            ws.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 32768)
+            initialize(ws)
+            pid = int(output_until(ws))
+            (app.root / "go").touch()
+            eventually((app.root / "writing").exists)
+            eventually(lambda: not Path(f"/proc/{pid}").exists(), timeout=8)
+            self.assertFalse((app.root / "finished").exists())
+            self.assertIsNone(app.process.poll())
+
+    def test_pause_timeout_and_live_peer_heartbeat(self):
+        # websockets replies to protocol Ping even with its own ping timer off.
+        code = "import os, time; print(os.getpid()); time.sleep(45)"
+        with server(code) as app, app.connect() as paused, app.connect() as other:
+            initialize(paused)
+            pid = int(output_until(paused))
+            initialize(other)
+            output_until(other)
+            paused.send(b"2")
+            self.assertEqual(expect_closed(paused, 1008, timeout=35), b"")
+            self.assertFalse(Path(f"/proc/{pid}").exists())
+            self.assertTrue(other.ping().wait(2))

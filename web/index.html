@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Termloop · 本地终端</title>
+  <link rel="stylesheet" href="/xterm.css">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/xterm.js"></script>
+  <script defer src="/fit.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="m3 6 6 6-6 6M12 18h9"/>
+      </svg>
+      Termloop
+    </h1>
+    <span id="host"></span>
+    <span class="mode">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="5" y="10" width="14" height="11" rx="2"/>
+        <path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2"/>
+      </svg>
+      只读
+    </span>
+    <button id="disconnect" disabled>断开</button>
+  </header>
+  <main id="terminal" aria-label="本地终端输出">
+    <noscript>请启用 JavaScript 查看终端输出。</noscript>
+  </main>
+  <footer>
+    <span id="status" role="status">正在连接</span>
+    <span id="size" title="终端列数 × 行数"></span>
+  </footer>
+</body>
+</html>

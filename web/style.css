@@ -1,0 +1,125 @@
+:root {
+  color-scheme: dark;
+  --edge: #25323f;
+  --muted: #a4b6c8;
+  --accent: #65e2c1;
+  --gutter: clamp(12px, 2vw, 28px);
+  font: 14px system-ui, sans-serif;
+  background: #0c1118;
+  color: #e1eaf2;
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+header, footer, h1, .mode, #status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+header, footer {
+  background: #121a24;
+  padding: 0 var(--gutter);
+}
+
+header {
+  gap: 20px;
+  height: 58px;
+  border-bottom: 1px solid var(--edge);
+}
+
+h1 {
+  margin: 0;
+  font-size: 17px;
+  letter-spacing: -.4px;
+}
+
+svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+h1 svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 2.6;
+  color: var(--accent);
+}
+
+#host, #size {
+  font: 13px ui-monospace, monospace;
+}
+
+#host {
+  border-left: 1px solid #364350;
+  padding-left: 20px;
+  color: var(--muted);
+}
+
+.mode {
+  gap: 6px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+button {
+  padding: 5px 14px;
+  font: inherit;
+  font-size: 13px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #3a4959;
+  border-radius: 6px;
+}
+
+button:enabled { cursor: pointer; }
+button:enabled:hover { background: #283541; }
+button:focus-visible { outline: 2px solid var(--accent); }
+button:disabled { opacity: .45; }
+
+main {
+  margin: 16px 0 8px var(--gutter);
+  overflow: hidden;
+}
+
+footer {
+  justify-content: space-between;
+  min-height: 34px;
+  font-size: 13px;
+  color: var(--muted);
+  border-top: 1px solid var(--edge);
+}
+
+#status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+#status[data-state="live"] { color: var(--accent); }
+#status[data-state="error"] { color: #ffab98; }
+
+@media (max-width: 500px) {
+  #host { display: none; }
+  header { gap: 12px; height: 48px; }
+}
+
+@media (max-height: 400px) {
+  header { height: 40px; }
+  main { margin-block: 6px 0; }
+  footer { min-height: 26px; }
+}
